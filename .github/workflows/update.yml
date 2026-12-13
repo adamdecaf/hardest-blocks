@@ -8,11 +8,16 @@ on:
 permissions:
     contents: write
 
+# Never let two scans run (and push) at the same time.
+concurrency:
+  group: scan-newest-blocks
+  cancel-in-progress: false
+
 jobs:
   generate:
     name: Check blocks
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
 
     steps:
       - name: Check out code into the Go module directory
@@ -32,6 +37,8 @@ jobs:
           FROM_NUMBER: ${{ secrets.FROM_NUMBER }}
           TO_NUMBER: ${{ secrets.TO_NUMBER }}
           INTERESTING_DIFFICULTY: "1E"
+          # Stop scanning (and exit cleanly so progress is committed) well before the job timeout.
+          SCAN_BUDGET: "9m"
 
       - name: Commit updates
         run: |
