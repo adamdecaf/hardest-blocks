@@ -23,10 +23,12 @@ type DifficultyAdjustment struct {
 }
 
 func GetDifficultyAdjustments(ctx context.Context) ([]DifficultyAdjustment, error) {
-	req, err := http.NewRequest("GET", "https://mempool.space/api/v1/mining/difficulty-adjustments", nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", "https://mempool.space/api/v1/mining/difficulty-adjustments", nil)
 	if err != nil {
 		return nil, fmt.Errorf("building difficulty adjustments request: %w", err)
 	}
+	// mempool.space rate limits (HTTP 429) Go's default User-Agent over HTTP/2.
+	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; hardest-blocks; +https://hardestblocks.org)")
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
@@ -34,6 +36,10 @@ func GetDifficultyAdjustments(ctx context.Context) ([]DifficultyAdjustment, erro
 	}
 	if resp != nil && resp.Body != nil {
 		defer resp.Body.Close()
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("getting difficulty adjustments: HTTP %s", resp.Status)
 	}
 
 	var wrapper [][]float64
@@ -55,6 +61,9 @@ func GetDifficultyAdjustments(ctx context.Context) ([]DifficultyAdjustment, erro
 }
 
 const difficultyAdjustmentsPath = "docs/difficulty-adjustments.json"
+
+// difficultyAdjustmentInterval is the number of blocks between Bitcoin difficulty retargets.
+const difficultyAdjustmentInterval = 2016
 
 func SaveDifficultyAdjustments(ctx context.Context, adjustments []DifficultyAdjustment) error {
 	// Convert to the raw format for saving
@@ -142,12 +151,15 @@ func EnsureDifficultyAdjustmentsCover(ctx context.Context, latestHeight int64) (
 		}
 	}
 
-	if maxHeight < latestHeight {
+	// The newest adjustment applies to every block until the next retarget, 2016 blocks later.
+	// Only refetch once a newer retarget can have happened, not for every block above maxHeight.
+	if latestHeight >= maxHeight+difficultyAdjustmentInterval {
 		// Need to refetch
-		adjustments, err = GetDifficultyAdjustments(ctx)
+		fresh, err := GetDifficultyAdjustments(ctx)
 		if err != nil {
 			return nil, err
 		}
+		adjustments = fresh
 		err = SaveDifficultyAdjustments(ctx, adjustments)
 		if err != nil {
 			return nil, err
